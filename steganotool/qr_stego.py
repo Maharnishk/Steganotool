@@ -13,6 +13,7 @@ is spent on a covert channel instead of damage tolerance.
 """
 from __future__ import annotations
 
+import os
 import struct
 
 import qrcode
@@ -37,13 +38,21 @@ def generate(
     border: int = 4,
 ) -> dict:
     """Create a QR PNG for cover_text, optionally embedding secret via LSB."""
-    ec = EC_LEVELS.get(ec_level.upper(), 2)
+    if ec_level.upper() not in EC_LEVELS:
+        raise ValueError(f"unknown EC level '{ec_level}'; use L/M/Q/H")
+    ec = EC_LEVELS[ec_level.upper()]
+    if secret is not None:
+        # LSBs survive only lossless formats; JPEG would silently drop them.
+        ext = os.path.splitext(output_path)[1].lower()
+        if ext not in (".png", ".bmp"):
+            raise ValueError(
+                "QR secret needs a lossless output (.png/.bmp); "
+                f"'{ext or '(none)'}' would destroy the hidden payload")
     qr = qrcode.QRCode(
         error_correction=ec, box_size=box_size, border=border)
     qr.add_data(cover_text)
     qr.make(fit=True)
     img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
-    img.save(output_path)
 
     info: dict = {
         "output": output_path,
@@ -59,10 +68,7 @@ def generate(
         frame = MAGIC + bytes([FLAG_ENCRYPTED if password else 0x00]) \
             + struct.pack(">I", len(wrapped)) + wrapped
         bits = bytes_to_bits(frame)
-        pixels = list(img.getdata())
-        flat: list[int] = []
-        for r, g, b in pixels:
-            flat.extend([r, g, b])
+        flat = bytearray(img.tobytes())
         if len(bits) > len(flat):
             raise ValueError(
                 f"secret too large for QR image: needs {len(wrapped)} bytes, "
@@ -71,9 +77,9 @@ def generate(
             )
         for i, bit in enumerate(bits):
             flat[i] = (flat[i] & 0xFE) | bit
-        img2 = Image.new("RGB", img.size)
-        img2.putdata([tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)])
-        img2.save(output_path)
+        img = Image.frombytes("RGB", img.size, bytes(flat))
+    img.save(output_path)
+    if secret is not None:
         info.update({
             "embedded": True,
             "payload_bytes": len(secret),
@@ -86,7 +92,6 @@ def generate(
 def capacity(qr_image_path: str) -> dict:
     """LSB capacity of an existing QR PNG."""
     with Image.open(qr_image_path) as img:
-        img = img.convert("RGB")
         w, h = img.size
     total = w * h * 3 // 8
     return {
@@ -101,22 +106,16 @@ def capacity(qr_image_path: str) -> dict:
 
 def decode_secret(qr_image_path: str, password: str | None = None) -> bytes:
     """Extract the hidden LSB payload from a QR PNG."""
-    with Image.open(qr_image_path) as img:
-        img = img.convert("RGB")
-        pixels = list(img.getdata())
-    flat: list[int] = []
-    for r, g, b in pixels:
-        flat.extend([r, g, b])
-    bits = [v & 1 for v in flat]
+    _w, _h, raw = image_stego._load_rgb(qr_image_path)
+    bits = [v & 1 for v in raw]
     header = bits_to_bytes(bits[: HEADER_LEN * 8])
-    if header[:4] != MAGIC:
-        # Tolerate plain image-stego frames too (user may have used them).
-        if header[:4] == image_stego.MAGIC:
-            (ln,) = struct.unpack(">I", header[5:9])
-            frame = bits_to_bytes(bits[:(HEADER_LEN + ln) * 8])
-            return unwrap(frame[HEADER_LEN:], password)
+    if header[:4] not in (MAGIC, image_stego.MAGIC):
         raise ValueError("no hidden payload found in QR image (bad magic)")
+    if len(header) < HEADER_LEN:
+        raise ValueError("truncated payload: QR image too small for header")
     (payload_len,) = struct.unpack(">I", header[5:9])
+    if (HEADER_LEN + payload_len) * 8 > len(bits):
+        raise ValueError("truncated payload: QR image too small for header length")
     frame = bits_to_bytes(bits[:(HEADER_LEN + payload_len) * 8])
     return unwrap(frame[HEADER_LEN:], password)
 

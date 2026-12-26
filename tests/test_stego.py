@@ -212,7 +212,7 @@ class TestRegressionFixes(unittest.TestCase):
                 image_stego.decode(ip)
 
     def test_image_pixel_limit_rejected_before_decode(self):
-        # IHDR-only PNG claiming 20000x20000 (400M px, tiny file).
+        # IHDR-only PNG claiming 12000x12000 (144M px, tiny file).
         import struct
         import zlib
         from steganotool import image_stego
@@ -220,7 +220,7 @@ class TestRegressionFixes(unittest.TestCase):
             def chunk(tag, data):
                 return (struct.pack(">I", len(data)) + tag + data
                         + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
-            ihdr = struct.pack(">IIBBBBB", 20000, 20000, 8, 2, 0, 0, 0)
+            ihdr = struct.pack(">IIBBBBB", 12000, 12000, 8, 2, 0, 0, 0)
             p = os.path.join(d, "bomb.png")
             with open(p, "wb") as f:
                 f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
@@ -310,11 +310,13 @@ class TestRegressionFixes(unittest.TestCase):
             self.assertIsNotNone(err)
             self.assertIn("error", str(err).lower())
             # batch with --outdir == carrier dir must not mutate originals
-            before = open(src, "rb").read()
+            with open(src, "rb") as f:
+                before = f.read()
             cli.main(["batch", "--carrier", "image", "--glob",
                       os.path.join(d, "c.png"), "--outdir", d,
                       "--secret", "hi"])
-            self.assertEqual(open(src, "rb").read(), before)
+            with open(src, "rb") as f:
+                self.assertEqual(f.read(), before)
 
 
 class TestCapacityCLI(unittest.TestCase):

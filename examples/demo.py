@@ -3,6 +3,7 @@
 Run:  python examples/demo.py
 """
 import os
+import shutil
 import subprocess
 import sys
 
@@ -61,7 +62,7 @@ def main():
 
     # 6. git
     repo = os.path.join(OUT, "repo")
-    os.system(f"rmdir /s /q {repo} 2>nul")
+    shutil.rmtree(repo, ignore_errors=True)
     os.makedirs(repo, exist_ok=True)
     subprocess.run(["git", "init", repo], check=True, capture_output=True)
     subprocess.run(["git", "-C", repo, "config", "user.email", "d@d.d"], check=True)

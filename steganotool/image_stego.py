@@ -23,6 +23,19 @@ from .crypto import FLAG_ENCRYPTED, bits_to_bytes, bytes_to_bits, unwrap, wrap
 MAGIC = b"STGI"
 HEADER_LEN = 4 + 1 + 4  # MAGIC + FLAGS + LEN
 SUPPORTED_EXTS = {".png", ".bmp"}
+# Refuse absurd declared sizes before allocating pixels (decompression
+# bombs compress to tiny files). 10000x10000 is already generous.
+MAX_PIXELS = 100_000_000
+
+
+def _load_rgb(path: str):
+    """Return (w, h, RGB bytes) without materialising a huge image."""
+    with Image.open(path) as img:
+        w, h = img.size
+        if w * h > MAX_PIXELS:
+            raise ValueError(
+                f"image too large: {w}x{h} exceeds {MAX_PIXELS} pixels")
+        return w, h, img.convert("RGB").tobytes()
 
 
 def _check_format(path: str) -> None:
@@ -39,7 +52,6 @@ def _check_format(path: str) -> None:
 def capacity(image_path: str) -> dict:
     """Return max payload size (bytes) that fits in the image."""
     with Image.open(image_path) as img:
-        img = img.convert("RGB")
         w, h = img.size
     total_bits = w * h * 3  # 1 LSB per R/G/B channel
     total_bytes = total_bits // 8
@@ -73,14 +85,8 @@ def encode(
     frame = MAGIC + bytes([flags]) + struct.pack(">I", len(wrapped)) + wrapped
     bits = bytes_to_bits(frame)
 
-    with Image.open(input_path) as img:
-        img = img.convert("RGB")
-        w, h = img.size
-        pixels = list(img.getdata())
-
-    flat: list[int] = []
-    for r, g, b in pixels:
-        flat.extend([r, g, b])
+    w, h, raw = _load_rgb(input_path)
+    flat = bytearray(raw)
 
     if len(bits) > len(flat):
         cap = len(flat) // 8 - HEADER_LEN
@@ -92,10 +98,7 @@ def encode(
     for i, bit in enumerate(bits):
         flat[i] = (flat[i] & 0xFE) | bit
 
-    new_pixels = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
-    out = Image.new("RGB", (w, h))
-    out.putdata(new_pixels)
-    out.save(output_path)
+    Image.frombytes("RGB", (w, h), bytes(flat)).save(output_path)
     return {
         "output": output_path,
         "payload_bytes": len(data),
@@ -107,18 +110,15 @@ def encode(
 
 def decode(input_path: str, password: str | None = None) -> bytes:
     """Extract hidden data from an image."""
-    with Image.open(input_path) as img:
-        img = img.convert("RGB")
-        pixels = list(img.getdata())
-    flat: list[int] = []
-    for r, g, b in pixels:
-        flat.extend([r, g, b])
-    bits = [v & 1 for v in flat]
+    _w, _h, raw = _load_rgb(input_path)
+    bits = [v & 1 for v in raw]
 
     header_bits = bits[: HEADER_LEN * 8]
     header = bits_to_bytes(header_bits)
     if header[:4] != MAGIC:
         raise ValueError("no hidden payload found (bad magic)")
+    if len(header) < HEADER_LEN:
+        raise ValueError("truncated payload: image too small for header")
     (payload_len,) = struct.unpack(">I", header[5:9])
 
     total_frame_bits = (HEADER_LEN + payload_len) * 8

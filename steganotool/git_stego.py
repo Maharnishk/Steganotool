@@ -42,6 +42,18 @@ def _git(repo: str, *args: str, env: dict | None = None) -> str:
     return out.stdout
 
 
+def _ensure_index_clean(repo: str) -> None:
+    """Refuse to encode over staged work: git commit would swallow it."""
+    r = subprocess.run(["git", "-C", repo, "diff", "--cached", "--quiet"],
+                       capture_output=True)
+    if r.returncode == 1:
+        raise ValueError(
+            "staged changes present; commit or stash them first "
+            "(stego commits would include them)")
+    if r.returncode not in (0, 1):
+        raise ValueError(f"cannot inspect git index in '{repo}'")
+
+
 def is_repo(path: str) -> bool:
     try:
         _git(path, "rev-parse", "--git-dir")
@@ -79,6 +91,7 @@ def encode_timestamp(
     base_epoch: int | None = None,
 ) -> dict:
     """Create one empty commit per 2 payload bits with modulated timestamps."""
+    _ensure_index_clean(repo)
     import time
     if isinstance(secret, str):
         secret = secret.encode("utf-8")
@@ -158,13 +171,17 @@ def encode_whitespace(
     password: str | None = None,
     cover_message: str = "update",
 ) -> dict:
+    _ensure_index_clean(repo)
     if isinstance(secret, str):
         secret = secret.encode("utf-8")
     wrapped = wrap(secret, password)
     frame = struct.pack(">I", len(wrapped)) + wrapped
     suffix = _ws_encode(frame)
+    # Decoder reads trailing whitespace on every line, so cover lines must
+    # carry none or their spaces shift the payload bits.
+    cover = "\n".join(line.rstrip(" \t") for line in cover_message.splitlines())
     # Body line carrying the suffix; --cleanup=verbatim preserves it.
-    message = f"{cover_message}\n\ncarrier{suffix}"
+    message = f"{cover}\n\ncarrier{suffix}"
     _git(repo, "commit", "--allow-empty", "--cleanup=verbatim", "-m", message)
     return {"method": "whitespace", "commits": 1,
             "payload_bytes": len(secret), "embedded_chars": len(suffix),

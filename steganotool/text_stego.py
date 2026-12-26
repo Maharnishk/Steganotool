@@ -88,15 +88,16 @@ def encode(
         return cover_text + block
     if mode == "interleave":
         gaps = max(0, len(cover_text) - 1)
-        if len(block) > gaps:
+        # Sentinels sit outside the gaps; only the bit chars need room.
+        inner = zw  # length+payload bits as zw
+        if len(inner) > gaps:
             raise ValueError(
-                f"secret too large for interleave mode: needs {len(block)} "
+                f"secret too large for interleave mode: needs {len(inner)} "
                 f"invisible chars, cover has {gaps} gaps. Use mode='append' "
                 f"or a longer cover text."
             )
-        # Weave invisible chars (excluding sentinels handling) between chars.
-        # Sentinels go at the very start/end so extraction stays uniform.
-        inner = zw  # length+payload bits as zw
+        # Weave invisible chars between chars; sentinels at the very
+        # start/end so extraction stays uniform.
         chars = list(cover_text)
         out: list[str] = [SENTINEL]
         for i, ch in enumerate(chars):

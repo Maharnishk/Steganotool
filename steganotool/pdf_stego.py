@@ -69,6 +69,8 @@ def encode_metadata(
 ) -> dict:
     _ensure_pypdf()
     from pypdf import PdfReader, PdfWriter
+    if input_path is not None and not os.path.exists(input_path):
+        raise FileNotFoundError(f"input PDF not found: {input_path}")
     if isinstance(data, str):
         data = data.encode("utf-8")
     wrapped = wrap(data, password)
@@ -127,6 +129,8 @@ def encode_invisible(
     from pypdf import PdfReader, PdfWriter
     from reportlab.lib.pagesizes import letter
     from reportlab.pdfgen import canvas
+    if input_path is not None and not os.path.exists(input_path):
+        raise FileNotFoundError(f"input PDF not found: {input_path}")
     if isinstance(data, str):
         data = data.encode("utf-8")
     wrapped = wrap(data, password)
@@ -136,6 +140,8 @@ def encode_invisible(
     # Build overlay PDF in memory with identical page size.
     if input_path and os.path.exists(input_path):
         reader = PdfReader(input_path)
+        if len(reader.pages) == 0:
+            raise ValueError("input PDF has no pages")
         box = reader.pages[0].mediabox
         w, h = float(box.width), float(box.height)
     else:
@@ -162,9 +168,9 @@ def encode_invisible(
         writer.add_page(overlay.pages[0])
     else:
         for i, page in enumerate(reader.pages):
-            if i == 0:
-                page.merge_page(overlay.pages[0])
             writer.add_page(page)
+            if i == 0:
+                writer.pages[0].merge_page(overlay.pages[0])
         if reader.metadata:
             writer.add_metadata({k: v for k, v in reader.metadata.items()})
     with open(output_path, "wb") as f:
@@ -261,7 +267,9 @@ def encode_whitespace(
 ) -> dict:
     if isinstance(data, str):
         data = data.encode("utf-8")
-    if input_path and os.path.exists(input_path):
+    if input_path is not None and not os.path.exists(input_path):
+        raise FileNotFoundError(f"input PDF not found: {input_path}")
+    if input_path:
         with open(input_path, "rb") as f:
             pdf = f.read()
     else:

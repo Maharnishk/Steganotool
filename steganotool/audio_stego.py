@@ -95,6 +95,8 @@ def decode_wav(path: str, password: str | None = None) -> bytes:
     header = bits_to_bytes(bits[: HEADER_LEN * 8])
     if header[:4] != MAGIC:
         raise ValueError("no hidden payload found in WAV (bad magic)")
+    if len(header) < HEADER_LEN:
+        raise ValueError("truncated WAV payload")
     (payload_len,) = struct.unpack(">I", header[5:9])
     total = (HEADER_LEN + payload_len) * 8
     if total > len(bits):
@@ -201,10 +203,12 @@ def encode_flac(
             f"payload too large: needs {len(wrapped)} bytes, "
             f"FLAC holds {len(flat) // 8 - HEADER_LEN} bytes"
         )
-    # int32 LSB manipulation; keep within int32 range (clearing/setting LSB
-    # never overflows).
+    # Embed at the native LSB. PCM_24 is upscaled to int32 by <<8, so its
+    # native LSB is bit 8 here; writing bit 0 would be truncated away.
+    shift = 8 if subtype == "PCM_24" else 0
+    mask = 1 << shift
     for i, bit in enumerate(bits):
-        flat[i] = (int(flat[i]) & ~1) | bit
+        flat[i] = (int(flat[i]) & ~mask) | (bit << shift)
     out = flat.reshape(pcm.shape)
     if single:
         out = out.reshape(-1)
@@ -222,13 +226,22 @@ def decode_flac(path: str, password: str | None = None) -> bytes:
     import soundfile as sf
     pcm, _ = sf.read(path, dtype=_flac_dtype(path))
     flat = pcm.reshape(-1)
-    bits = [(int(v) & 1) for v in flat[: (HEADER_LEN + 4) * 8]]
+    shift = 8 if sf.info(path).subtype == "PCM_24" else 0
+
+    def sample_bits(values):
+        return [(int(v) >> shift) & 1 for v in values]
+
+    bits = sample_bits(flat[: (HEADER_LEN + 4) * 8])
     header = bits_to_bytes(bits[: HEADER_LEN * 8])
     if header[:4] != MAGIC:
         raise ValueError("no hidden payload found in FLAC (bad magic)")
+    if len(header) < HEADER_LEN:
+        raise ValueError("truncated FLAC payload")
     (payload_len,) = struct.unpack(">I", header[5:9])
     total = HEADER_LEN + payload_len
-    bits = [(int(v) & 1) for v in flat[: total * 8]]
+    if total * 8 > len(flat):
+        raise ValueError("truncated FLAC payload")
+    bits = sample_bits(flat[: total * 8])
     frame = bits_to_bytes(bits)
     return unwrap(frame[HEADER_LEN:], password)
 
@@ -256,6 +269,8 @@ def encode(
             raise ValueError("WAV input must produce WAV output")
         return encode_wav(input_path, output_path, data, password)
     if ext == ".flac":
+        if _ext(output_path) != ".flac":
+            raise ValueError("FLAC input must produce FLAC output")
         return encode_flac(input_path, output_path, data, password)
     raise ValueError(f"unsupported audio format '{ext}'; use WAV or FLAC")
 

@@ -77,6 +77,8 @@ def decrypt(blob: bytes, password: str) -> bytes:
 
 def wrap(data: bytes, password: str | None = None) -> bytes:
     """Add encryption flag framing. Encrypts when password is given."""
+    if password == "":
+        raise ValueError("password must be non-empty; omit it for plaintext")
     if password:
         return bytes([FLAG_ENCRYPTED]) + encrypt(data, password)
     return bytes([FLAG_PLAIN]) + data

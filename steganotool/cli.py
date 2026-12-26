@@ -5,6 +5,7 @@ import argparse
 import glob
 import json
 import os
+import subprocess
 import sys
 
 
@@ -184,9 +185,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 # ---------------------------------------------------------------- dispatch --
 
-def main(argv: list[str] | None = None) -> None:
+def _dispatch(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
-    pwd = getattr(args, "password", None) or None
+    # Keep "" as-is: wrap() rejects it instead of silently storing plaintext.
+    pwd = getattr(args, "password", None)
 
     if args.command == "image":
         from . import image_stego
@@ -300,10 +302,19 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"no files matched '{args.glob}'")
         os.makedirs(args.outdir, exist_ok=True)
         ok, fail = 0, 0
+        seen_dst: set[str] = set()
         for src in files:
             base = os.path.basename(src)
             dst = os.path.join(args.outdir, base)
             try:
+                if os.path.abspath(dst) == os.path.abspath(src):
+                    raise ValueError(
+                        "output would overwrite the carrier itself; "
+                        "choose a different --outdir")
+                if os.path.abspath(dst) in seen_dst:
+                    raise ValueError(
+                        "output name collides with an earlier carrier")
+                seen_dst.add(os.path.abspath(dst))
                 fmt = args.carrier
                 if fmt == "image":
                     from . import image_stego
@@ -322,6 +333,19 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"FAIL {src}: {exc}")
                 fail += 1
         print(f"Batch done: {ok} ok, {fail} failed")
+
+
+def main(argv: list[str] | None = None) -> None:
+    """CLI boundary: turn failures into one clean error line, exit 1."""
+    try:
+        _dispatch(argv)
+    except SystemExit:
+        raise
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip() if isinstance(exc.stderr, str) else ""
+        raise SystemExit(f"error: {detail or exc}") from None
+    except Exception as exc:  # noqa: BLE001 - boundary handler
+        raise SystemExit(f"error: {exc}") from None
 
 
 def try_autodetect(path: str, password: str | None = None) -> bytes:
