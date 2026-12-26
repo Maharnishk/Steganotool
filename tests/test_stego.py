@@ -319,6 +319,93 @@ class TestRegressionFixes(unittest.TestCase):
                 self.assertEqual(f.read(), before)
 
 
+class TestSecurityFixes(unittest.TestCase):
+    def test_unwrap_flag_rules_and_legacy_v1(self):
+        from steganotool.crypto import (DecryptionError, FLAG_ENCRYPTED,
+                                        LEGACY_KDF_ITERATIONS, encrypt, unwrap,
+                                        wrap)
+        with self.assertRaises(DecryptionError):
+            unwrap(wrap(b"plain"), "any-password")  # plain + password ignored before
+        with self.assertRaises(DecryptionError):
+            unwrap(b"\x99rawdata")  # unknown flag was a legacy passthrough
+        legacy = bytes([FLAG_ENCRYPTED]) + encrypt(
+            b"old", "pw", iterations=LEGACY_KDF_ITERATIONS)
+        self.assertEqual(unwrap(legacy, "pw"), b"old")
+        crafted = bytes([0x02]) + (10 ** 9).to_bytes(4, "big") + b"x" * 44
+        with self.assertRaises(DecryptionError):
+            unwrap(crafted, "pw")  # absurd stored KDF count must not hang
+
+    def test_git_encode_does_not_run_repo_hooks(self):
+        from steganotool import git_stego
+        with tempfile.TemporaryDirectory() as d:
+            repo = TestGit()._repo(d)
+            marker = os.path.join(d, "HOOK_RAN")
+            script = ("#!/bin/sh\necho ran >> "
+                      + marker.replace("\\", "/") + "\n")
+            for name in ("pre-commit", "post-commit"):
+                hook = os.path.join(repo, ".git", "hooks", name)
+                with open(hook, "w") as f:
+                    f.write(script)
+                try:
+                    os.chmod(hook, 0o755)
+                except OSError:
+                    pass
+            git_stego.encode(repo, b"hi", method="whitespace")
+            self.assertFalse(os.path.exists(marker))
+            self.assertEqual(git_stego.decode(repo, method="whitespace"), b"hi")
+
+    def test_password_env_and_prompt_resolution(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from steganotool import cli
+        base = dict(password="argv")
+        args = SimpleNamespace(**base, password_env="STEGO_TEST_PW")
+        with mock.patch.dict(os.environ, {"STEGO_TEST_PW": "envpw"}):
+            self.assertEqual(cli._resolve_password(args), "envpw")
+        with self.assertRaises(ValueError):
+            cli._resolve_password(args)
+        prompted = SimpleNamespace(**base, password_prompt=True)
+        with mock.patch.object(cli.getpass, "getpass", return_value="p"):
+            self.assertEqual(cli._resolve_password(prompted), "p")
+
+    def test_large_solid_png_decode_stays_small(self):
+        import tracemalloc
+        from PIL import Image
+        from steganotool import image_stego
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "solid.png")
+            Image.new("RGB", (2000, 2000), (255, 255, 255)).save(src)
+            self.assertLess(os.path.getsize(src), 100_000)
+            tracemalloc.start()
+            try:
+                with self.assertRaises(ValueError):
+                    image_stego.decode(src)
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            # Was ~112 MB (one Python int per channel byte); header-first
+            # decode must stay far below that.
+            self.assertLess(peak, 40 * 1024 * 1024)
+
+    def test_pdf_blank_carrier_temp_cleaned_up(self):
+        from steganotool import pdf_stego
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "o.pdf")
+            pdf_stego.encode_whitespace(None, out, b"x")
+            self.assertEqual(pdf_stego.decode_whitespace(out), b"x")
+            leftovers = [f for f in os.listdir(d) if f.endswith(".tmp.pdf")]
+            self.assertEqual(leftovers, [])
+
+    def test_pillow_floor_pinned_to_13(self):
+        # 12.x carries 43 CVEs fixed in 13.0.0; 13.0.0's own
+        # CVE-2026-137940 has no fixed release yet (documented deferral).
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for name in ("pyproject.toml", "requirements.txt"):
+            with open(os.path.join(root, name)) as f:
+                text = f.read()
+            self.assertIn("Pillow>=13.0.0", text, name)
+
+
 class TestCapacityCLI(unittest.TestCase):
     def test_recommend(self):
         from steganotool.capacity import recommend
