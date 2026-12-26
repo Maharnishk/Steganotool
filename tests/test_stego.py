@@ -180,6 +180,143 @@ class TestGit(unittest.TestCase):
             self.assertEqual(git_stego.decode(repo, method="timestamp"), b"Hi")
 
 
+def _craft_lsb_png(path, magic, payload_len, w=40, h=40):
+    """PNG whose header claims payload_len bytes but holds almost none."""
+    import struct
+    from PIL import Image
+    from steganotool.crypto import bytes_to_bits
+    frame = magic + bytes([0]) + struct.pack(">I", payload_len) + b"\x00AB"
+    img = Image.new("RGB", (w, h), (255, 255, 255))
+    flat = bytearray(img.tobytes())
+    for i, bit in enumerate(bytes_to_bits(frame)):
+        flat[i] = (flat[i] & 0xFE) | bit
+    Image.frombytes("RGB", (w, h), bytes(flat)).save(path)
+
+
+class TestRegressionFixes(unittest.TestCase):
+    def test_empty_password_never_silently_plaintext(self):
+        from steganotool.crypto import wrap
+        with self.assertRaises(ValueError):
+            wrap(b"secret", "")
+
+    def test_qr_and_image_truncated_length_rejected(self):
+        from steganotool import image_stego, qr_stego
+        with tempfile.TemporaryDirectory() as d:
+            qp = os.path.join(d, "q.png")
+            _craft_lsb_png(qp, b"STGQ", 999999)
+            with self.assertRaises(ValueError):
+                qr_stego.decode_secret(qp)
+            ip = os.path.join(d, "i.png")
+            _craft_lsb_png(ip, b"STGI", 999999)
+            with self.assertRaises(ValueError):
+                image_stego.decode(ip)
+
+    def test_image_pixel_limit_rejected_before_decode(self):
+        # IHDR-only PNG claiming 20000x20000 (400M px, tiny file).
+        import struct
+        import zlib
+        from steganotool import image_stego
+        with tempfile.TemporaryDirectory() as d:
+            def chunk(tag, data):
+                return (struct.pack(">I", len(data)) + tag + data
+                        + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+            ihdr = struct.pack(">IIBBBBB", 20000, 20000, 8, 2, 0, 0, 0)
+            p = os.path.join(d, "bomb.png")
+            with open(p, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+                        + chunk(b"IEND", b""))
+            with self.assertRaises(ValueError):
+                image_stego.decode(p)
+
+    def test_qr_generate_guards(self):
+        from steganotool import qr_stego
+        with tempfile.TemporaryDirectory() as d:
+            big = os.path.join(d, "big.png")
+            with self.assertRaises(ValueError):
+                qr_stego.generate("x", big, secret=b"A" * 100000)
+            self.assertFalse(os.path.exists(big),
+                             "failed generate must not leave a QR file")
+            with self.assertRaises(ValueError):
+                qr_stego.generate("x", os.path.join(d, "x.jpg"), secret=b"hi")
+            with self.assertRaises(ValueError):
+                qr_stego.generate("x", os.path.join(d, "x.png"), ec_level="Z")
+
+    def test_flac_24bit_roundtrip_and_output_ext(self):
+        import numpy as np
+        import soundfile as sf
+        from steganotool import audio_stego
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "a24.flac")
+            t = np.arange(11025)
+            data = (1000000 * np.sin(2 * np.pi * 440 * t / 44100)).astype(np.int32)
+            sf.write(src, data, 44100, format="FLAC", subtype="PCM_24")
+            out = os.path.join(d, "a24s.flac")
+            audio_stego.encode_flac(src, out, b"hello24")
+            self.assertEqual(audio_stego.decode_flac(out), b"hello24")
+            with self.assertRaises(ValueError):
+                audio_stego.encode(src, os.path.join(d, "x.wav"), b"hi")
+
+    def test_pdf_missing_input_rejected(self):
+        from steganotool import pdf_stego
+        with tempfile.TemporaryDirectory() as d:
+            missing = os.path.join(d, "nope.pdf")
+            out = os.path.join(d, "out.pdf")
+            for fn in (pdf_stego.encode_metadata, pdf_stego.encode_invisible,
+                       pdf_stego.encode_whitespace):
+                with self.assertRaises(FileNotFoundError):
+                    fn(missing, out, b"hi")
+            self.assertFalse(os.path.exists(out))
+
+    def test_git_whitespace_cover_trailing_space_and_staged_guard(self):
+        from steganotool import git_stego
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            os.makedirs(repo)
+            for a in (["git", "init", repo],
+                      ["git", "-C", repo, "config", "user.email", "t@t.t"],
+                      ["git", "-C", repo, "config", "user.name", "T"]):
+                subprocess.run(a, check=True, capture_output=True)
+            git_stego.encode_whitespace(repo, b"gitdata",
+                                        cover_message="update ")
+            self.assertEqual(git_stego.decode_whitespace(repo), b"gitdata")
+            staged = os.path.join(repo, "staged.txt")
+            with open(staged, "w") as f:
+                f.write("precious\n")
+            subprocess.run(["git", "-C", repo, "add", "staged.txt"], check=True)
+            with self.assertRaises(ValueError):
+                git_stego.encode_whitespace(repo, b"hi")
+            status = subprocess.run(["git", "-C", repo, "status", "--short"],
+                                    capture_output=True, text=True).stdout
+            self.assertIn("A  staged.txt", status)
+
+    def test_text_interleave_exact_fit(self):
+        from steganotool import text_stego
+        stego = text_stego.encode("a" * 41, b"", mode="interleave")
+        self.assertEqual(text_stego.decode(stego), b"")
+
+    def test_cli_wrong_password_is_clean_error_and_batch_no_overwrite(self):
+        from steganotool import cli, image_stego
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "c.png")
+            make_image(src, 60, 60)
+            out = os.path.join(d, "s.png")
+            image_stego.encode(src, out, b"x", password="right")
+            err = None
+            try:
+                cli.main(["image", "decode", "-i", out,
+                          "--password", "wrong"])
+            except SystemExit as exc:
+                err = exc
+            self.assertIsNotNone(err)
+            self.assertIn("error", str(err).lower())
+            # batch with --outdir == carrier dir must not mutate originals
+            before = open(src, "rb").read()
+            cli.main(["batch", "--carrier", "image", "--glob",
+                      os.path.join(d, "c.png"), "--outdir", d,
+                      "--secret", "hi"])
+            self.assertEqual(open(src, "rb").read(), before)
+
+
 class TestCapacityCLI(unittest.TestCase):
     def test_recommend(self):
         from steganotool.capacity import recommend
