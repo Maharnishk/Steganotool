@@ -7,10 +7,12 @@ name = "steganotool"
 version = "1.0.0"
 description = "Multi-format steganography toolkit: images, audio, QR, text, PDF, git"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = [
     "cryptography>=40.0",
-    "Pillow>=10.0",
+    # >=13 fixes 43 CVEs present in 12.x; CVE-2026-137940 (13.0.0) has no
+    # fixed release yet -- deferred, re-audit before each release.
+    "Pillow>=13.0.0",
     "qrcode>=7.4",
     "pypdf>=4.0",
     "reportlab>=4.0",

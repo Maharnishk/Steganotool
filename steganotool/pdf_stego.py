@@ -28,6 +28,12 @@ INVISIBLE_MARKER_START = "[[STEGO:"
 INVISIBLE_MARKER_END = "]]"
 WS_BEGIN = b"%STEGO-BEGIN\n"
 WS_END = b"%STEGO-END\n"
+MAX_PDF_BYTES = 100_000_000
+
+
+def _check_pdf_size(path: str) -> None:
+    if os.path.getsize(path) > MAX_PDF_BYTES:
+        raise ValueError(f"PDF too large: exceeds {MAX_PDF_BYTES} bytes")
 
 
 # ------------------------------------------------------------- helpers ------
@@ -95,6 +101,7 @@ def encode_metadata(
 
 def decode_metadata(path: str, password: str | None = None) -> bytes:
     _ensure_pypdf()
+    _check_pdf_size(path)
     from pypdf import PdfReader
     reader = PdfReader(path)
     meta = reader.metadata or {}
@@ -181,6 +188,7 @@ def encode_invisible(
 
 def decode_invisible(path: str, password: str | None = None) -> bytes:
     _ensure_pypdf()
+    _check_pdf_size(path)
     from pypdf import PdfReader
     reader = PdfReader(path)
     pattern = re.compile(
@@ -273,11 +281,19 @@ def encode_whitespace(
         with open(input_path, "rb") as f:
             pdf = f.read()
     else:
-        tmp = output_path + ".carrier.tmp.pdf"
-        create_blank_pdf(tmp)
-        with open(tmp, "rb") as f:
-            pdf = f.read()
-        os.remove(tmp)
+        # Random-name temp file (not a predictable output-derived path a
+        # symlink could be planted on), always cleaned up.
+        import tempfile
+        fd, tmp = tempfile.mkstemp(
+            suffix=".tmp.pdf",
+            dir=os.path.dirname(os.path.abspath(output_path)))
+        os.close(fd)
+        try:
+            create_blank_pdf(tmp)
+            with open(tmp, "rb") as f:
+                pdf = f.read()
+        finally:
+            os.remove(tmp)
     wrapped = wrap(data, password)
     comment_block = _ws_encode_bits(wrapped)
     # Append AFTER %%EOF as trailing comments. Every byte before %%EOF --
@@ -297,6 +313,7 @@ def encode_whitespace(
 
 
 def decode_whitespace(path: str, password: str | None = None) -> bytes:
+    _check_pdf_size(path)
     with open(path, "rb") as f:
         blob = f.read()
     wrapped = _ws_decode_bits(blob)

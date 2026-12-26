@@ -106,18 +106,9 @@ def capacity(qr_image_path: str) -> dict:
 
 def decode_secret(qr_image_path: str, password: str | None = None) -> bytes:
     """Extract the hidden LSB payload from a QR PNG."""
-    _w, _h, raw = image_stego._load_rgb(qr_image_path)
-    bits = [v & 1 for v in raw]
-    header = bits_to_bytes(bits[: HEADER_LEN * 8])
-    if header[:4] not in (MAGIC, image_stego.MAGIC):
-        raise ValueError("no hidden payload found in QR image (bad magic)")
-    if len(header) < HEADER_LEN:
-        raise ValueError("truncated payload: QR image too small for header")
-    (payload_len,) = struct.unpack(">I", header[5:9])
-    if (HEADER_LEN + payload_len) * 8 > len(bits):
-        raise ValueError("truncated payload: QR image too small for header length")
-    frame = bits_to_bytes(bits[:(HEADER_LEN + payload_len) * 8])
-    return unwrap(frame[HEADER_LEN:], password)
+    wrapped = image_stego._extract_wrapped(
+        qr_image_path, (MAGIC, image_stego.MAGIC))
+    return unwrap(wrapped, password)
 
 
 def decode_visible(qr_image_path: str) -> str:
@@ -131,6 +122,11 @@ def decode_visible(qr_image_path: str) -> str:
         raise ImportError(
             "decode_visible needs opencv-python: pip install opencv-python"
         ) from exc
+    with Image.open(qr_image_path) as probe:
+        pw, ph = probe.size
+    if pw * ph > image_stego.MAX_PIXELS:
+        raise ValueError(
+            f"image too large: {pw}x{ph} exceeds {image_stego.MAX_PIXELS} pixels")
     img = cv2.imread(qr_image_path)
     if img is None:
         raise ValueError(f"cannot read image '{qr_image_path}'")

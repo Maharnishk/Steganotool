@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import glob
 import json
 import os
@@ -44,6 +45,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--password", default=None,
                    help="AES-256 password (optional but recommended; "
                         "may also be given after the subcommand)")
+    p.add_argument("--password-env", default=None, metavar="VAR",
+                   help="read password from environment variable VAR "
+                        "(keeps it out of argv/shell history)")
+    p.add_argument("--password-prompt", action="store_true",
+                   help="prompt for password without echoing it")
     sub = p.add_subparsers(dest="command", required=True)
 
     def _pw(parser):
@@ -51,6 +57,12 @@ def build_parser() -> argparse.ArgumentParser:
         # flag is only given before the subcommand.
         parser.add_argument("--password", default=argparse.SUPPRESS,
                             help="AES-256 password (overrides global)")
+        parser.add_argument("--password-env", default=argparse.SUPPRESS,
+                            metavar="VAR",
+                            help="read password from environment variable VAR")
+        parser.add_argument("--password-prompt",
+                            action="store_true", default=argparse.SUPPRESS,
+                            help="prompt for password without echoing it")
 
     # ---- image ----
     pi = sub.add_parser("image", help="PNG/BMP LSB steganography")
@@ -185,10 +197,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 # ---------------------------------------------------------------- dispatch --
 
+def _resolve_password(args) -> str | None:
+    """Precedence: --password-prompt > --password-env > --password."""
+    if getattr(args, "password_prompt", False):
+        return getpass.getpass("Password: ")
+    env_var = getattr(args, "password_env", None)
+    if env_var:
+        if env_var not in os.environ:
+            raise ValueError(
+                f"environment variable {env_var} is not set")
+        return os.environ[env_var]
+    # Keep "" as-is: wrap() rejects it instead of silently storing plaintext.
+    return getattr(args, "password", None)
+
+
 def _dispatch(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
-    # Keep "" as-is: wrap() rejects it instead of silently storing plaintext.
-    pwd = getattr(args, "password", None)
+    pwd = _resolve_password(args)
 
     if args.command == "image":
         from . import image_stego

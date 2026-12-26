@@ -89,20 +89,43 @@ def encode_wav(
     }
 
 
+def _check_audio_flags(header: bytes, wrapped: bytes) -> None:
+    if header[4] not in (0x00, 0x01):
+        raise ValueError(f"bad payload flag byte 0x{header[4]:02x}")
+    if not wrapped:
+        raise ValueError("truncated payload")
+    expected = (0x00,) if header[4] == 0x00 else (0x01, 0x02)
+    if wrapped[0] not in expected:
+        raise ValueError("payload flag byte does not match framing")
+
+
 def decode_wav(path: str, password: str | None = None) -> bytes:
-    _, frames = _read_wav(path)
-    bits = [b & 1 for b in frames]
-    header = bits_to_bytes(bits[: HEADER_LEN * 8])
-    if header[:4] != MAGIC:
-        raise ValueError("no hidden payload found in WAV (bad magic)")
-    if len(header) < HEADER_LEN:
+    # Header first, then read only the frames the payload claims; a WAV
+    # header can claim billions of frames in a tiny file.
+    with wave.open(path, "rb") as w:
+        params = w.getparams()
+        frame_size = params.sampwidth * params.nchannels
+        if frame_size <= 0:
+            raise ValueError("bad WAV frame size")
+        header_frames = (HEADER_LEN * 8 + frame_size - 1) // frame_size
+        raw = w.readframes(header_frames)
+        header = bits_to_bytes(bytes(b & 1 for b in raw[: HEADER_LEN * 8]))
+        if header[:4] != MAGIC:
+            raise ValueError("no hidden payload found in WAV (bad magic)")
+        if len(header) < HEADER_LEN:
+            raise ValueError("truncated WAV payload")
+        (payload_len,) = struct.unpack(">I", header[5:9])
+        total = (HEADER_LEN + payload_len) * 8
+        if total > params.nframes * frame_size:
+            raise ValueError("truncated WAV payload")
+        w.rewind()
+        raw = w.readframes((total + frame_size - 1) // frame_size)
+    if len(raw) < total:
         raise ValueError("truncated WAV payload")
-    (payload_len,) = struct.unpack(">I", header[5:9])
-    total = (HEADER_LEN + payload_len) * 8
-    if total > len(bits):
-        raise ValueError("truncated WAV payload")
-    frame = bits_to_bytes(bits[:total])
-    return unwrap(frame[HEADER_LEN:], password)
+    frame = bits_to_bytes(bytes(b & 1 for b in raw[:total]))
+    wrapped = frame[HEADER_LEN:]
+    _check_audio_flags(header, wrapped)
+    return unwrap(wrapped, password)
 
 
 def audio_difference_db(input_path: str, stego_path: str) -> float:
@@ -224,26 +247,36 @@ def encode_flac(
 def decode_flac(path: str, password: str | None = None) -> bytes:
     _require_soundfile()
     import soundfile as sf
-    pcm, _ = sf.read(path, dtype=_flac_dtype(path))
-    flat = pcm.reshape(-1)
-    shift = 8 if sf.info(path).subtype == "PCM_24" else 0
+    info = sf.info(path)
+    dtype = _flac_dtype(path)
+    shift = 8 if info.subtype == "PCM_24" else 0
 
     def sample_bits(values):
         return [(int(v) >> shift) & 1 for v in values]
 
-    bits = sample_bits(flat[: (HEADER_LEN + 4) * 8])
-    header = bits_to_bytes(bits[: HEADER_LEN * 8])
+    def read_prefix(n_samples: int):
+        # Header first: sf.read(frames=...) bounds memory to what the
+        # (checked-below) payload length actually needs.
+        frames = (n_samples + info.channels - 1) // info.channels
+        pcm, _ = sf.read(path, dtype=dtype, frames=frames)
+        return pcm.reshape(-1)
+
+    header = bits_to_bytes(sample_bits(read_prefix(HEADER_LEN * 8)[: HEADER_LEN * 8]))
     if header[:4] != MAGIC:
         raise ValueError("no hidden payload found in FLAC (bad magic)")
     if len(header) < HEADER_LEN:
         raise ValueError("truncated FLAC payload")
     (payload_len,) = struct.unpack(">I", header[5:9])
     total = HEADER_LEN + payload_len
-    if total * 8 > len(flat):
+    if total * 8 > info.frames * info.channels:
         raise ValueError("truncated FLAC payload")
-    bits = sample_bits(flat[: total * 8])
-    frame = bits_to_bytes(bits)
-    return unwrap(frame[HEADER_LEN:], password)
+    flat = read_prefix(total * 8)
+    if len(flat) < total * 8:
+        raise ValueError("truncated FLAC payload")
+    frame = bits_to_bytes(sample_bits(flat[: total * 8]))
+    wrapped = frame[HEADER_LEN:]
+    _check_audio_flags(header, wrapped)
+    return unwrap(wrapped, password)
 
 
 # ------------------------------------------------------------- dispatch -----

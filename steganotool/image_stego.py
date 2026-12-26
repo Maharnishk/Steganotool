@@ -108,23 +108,55 @@ def encode(
     }
 
 
+def _masked_bits(data: bytes) -> bytes:
+    # 1 byte per bit value, not a Python list of ints (8+ bytes each):
+    # a crafted 100M-pixel PNG must not amplify into multi-GB RAM.
+    return bytes(v & 1 for v in data)
+
+
+def _check_flag_byte(flags: int, wrapped: bytes) -> None:
+    if flags not in (0x00, 0x01):
+        raise ValueError(f"bad payload flag byte 0x{flags:02x}")
+    if not wrapped:
+        raise ValueError("truncated payload: missing wrapped payload")
+    expected = (0x00,) if flags == 0x00 else (0x01, 0x02)
+    if wrapped[0] not in expected:
+        raise ValueError("payload flag byte does not match framing")
+
+
+def _extract_wrapped(path: str, magics: tuple[bytes, ...]) -> bytes:
+    """Read header first, then only as many rows as the payload claims.
+
+    Never materialises bits for the whole carrier: a tiny solid-color
+    PNG can claim 100M pixels, and the old decode built a list of one
+    Python int per channel byte before even checking the magic.
+    """
+    with Image.open(path) as img:
+        w, h = img.size
+        if w * h > MAX_PIXELS:
+            raise ValueError(
+                f"image too large: {w}x{h} exceeds {MAX_PIXELS} pixels")
+        per_row = w * 3
+
+        def raw_prefix(n_bits: int) -> bytes:
+            rows = min(h, max(1, (n_bits + per_row - 1) // per_row))
+            return img.crop((0, 0, w, rows)).convert("RGB").tobytes()
+
+        header = bits_to_bytes(_masked_bits(raw_prefix(HEADER_LEN * 8)[: HEADER_LEN * 8]))
+        if header[:4] not in magics:
+            raise ValueError("no hidden payload found (bad magic)")
+        if len(header) < HEADER_LEN:
+            raise ValueError("truncated payload: image too small for header")
+        (payload_len,) = struct.unpack(">I", header[5:9])
+        total_bits = (HEADER_LEN + payload_len) * 8
+        if total_bits > w * h * 3:
+            raise ValueError("truncated payload: image too small for header length")
+        frame = bits_to_bytes(_masked_bits(raw_prefix(total_bits)[:total_bits]))
+    wrapped = frame[HEADER_LEN:]
+    _check_flag_byte(header[4], wrapped)
+    return wrapped
+
+
 def decode(input_path: str, password: str | None = None) -> bytes:
     """Extract hidden data from an image."""
-    _w, _h, raw = _load_rgb(input_path)
-    bits = [v & 1 for v in raw]
-
-    header_bits = bits[: HEADER_LEN * 8]
-    header = bits_to_bytes(header_bits)
-    if header[:4] != MAGIC:
-        raise ValueError("no hidden payload found (bad magic)")
-    if len(header) < HEADER_LEN:
-        raise ValueError("truncated payload: image too small for header")
-    (payload_len,) = struct.unpack(">I", header[5:9])
-
-    total_frame_bits = (HEADER_LEN + payload_len) * 8
-    if total_frame_bits > len(bits):
-        raise ValueError("truncated payload: image too small for header length")
-    frame_bits = bits[:total_frame_bits]
-    frame = bits_to_bytes(frame_bits)
-    wrapped = frame[HEADER_LEN:]
-    return unwrap(wrapped, password)
+    return unwrap(_extract_wrapped(input_path, (MAGIC,)), password)

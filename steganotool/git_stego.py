@@ -24,19 +24,29 @@ from __future__ import annotations
 import os
 import struct
 import subprocess
+import tempfile
 
 from .crypto import bits_to_bytes, bytes_to_bits, unwrap, wrap
 
 TIMESTAMP_BITS_PER_COMMIT = 2
 LENGTH_PREFIX_BYTES = 4
 
+# Empty dir used as core.hooksPath so encoding in an untrusted repo can
+# never execute that repo's hooks; fsmonitor (a repo-configured program)
+# is disabled for every git invocation below.
+_EMPTY_HOOKS = tempfile.mkdtemp(prefix="steganotool-no-hooks-")
 
-def _git(repo: str, *args: str, env: dict | None = None) -> str:
+
+def _git(repo: str, *args: str, env: dict | None = None,
+         no_hooks: bool = False) -> str:
     full_env = dict(os.environ)
     if env:
         full_env.update(env)
+    cmd = ["git", "-C", repo, "-c", "core.fsmonitor=false"]
+    if no_hooks:
+        cmd += ["-c", f"core.hooksPath={_EMPTY_HOOKS}"]
     out = subprocess.run(
-        ["git", "-C", repo, *args],
+        [*cmd, *args],
         capture_output=True, text=True, env=full_env, check=True,
     )
     return out.stdout
@@ -44,7 +54,8 @@ def _git(repo: str, *args: str, env: dict | None = None) -> str:
 
 def _ensure_index_clean(repo: str) -> None:
     """Refuse to encode over staged work: git commit would swallow it."""
-    r = subprocess.run(["git", "-C", repo, "diff", "--cached", "--quiet"],
+    r = subprocess.run(["git", "-C", repo, "-c", "core.fsmonitor=false",
+                        "diff", "--cached", "--quiet"],
                        capture_output=True)
     if r.returncode == 1:
         raise ValueError(
@@ -110,8 +121,9 @@ def encode_timestamp(
             t += 1
         datestr = f"{t} +0000"
         env = {"GIT_AUTHOR_DATE": datestr, "GIT_COMMITTER_DATE": datestr}
-        _git(repo, "commit", "--allow-empty", "-m",
-             f"{cover_message} ({commits + 1}/{len(bits) // 2})", env=env)
+        _git(repo, "commit", "--allow-empty", "--no-verify", "-m",
+             f"{cover_message} ({commits + 1}/{len(bits) // 2})", env=env,
+             no_hooks=True)
         commits += 1
         t += 1  # keep chronology strictly increasing
     return {"method": "timestamp", "commits": commits,
@@ -182,7 +194,8 @@ def encode_whitespace(
     cover = "\n".join(line.rstrip(" \t") for line in cover_message.splitlines())
     # Body line carrying the suffix; --cleanup=verbatim preserves it.
     message = f"{cover}\n\ncarrier{suffix}"
-    _git(repo, "commit", "--allow-empty", "--cleanup=verbatim", "-m", message)
+    _git(repo, "commit", "--allow-empty", "--no-verify",
+         "--cleanup=verbatim", "-m", message, no_hooks=True)
     return {"method": "whitespace", "commits": 1,
             "payload_bytes": len(secret), "embedded_chars": len(suffix),
             "encrypted": bool(password)}
