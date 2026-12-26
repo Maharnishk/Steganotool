@@ -11,7 +11,7 @@ Hide secret data across **six media types** with one toolkit and one encryption 
 | PDF | Metadata / invisible text layer / trailing comment whitespace | KBs – unlimited |
 | Git commits | Timestamp residues (2 bits/commit) / trailing message whitespace | 2 bits per commit / unlimited per message |
 
-Every format wraps the payload in **AES-256-GCM** (PBKDF2-HMAC-SHA256, 200k iterations) when `--password` is given, so extraction without the key yields only noise.
+Every format wraps the payload in **AES-256-GCM** (PBKDF2-HMAC-SHA256, 600k iterations, stored in the payload so it can rise later; older 200k payloads still decrypt) when a password is given, so extraction without the key yields only noise.
 
 ## Install
 
@@ -21,7 +21,7 @@ pip install -r requirements.txt
 pip install -e .
 ```
 
-Requires Python ≥ 3.9. `opencv-python` is needed only for `qr read` (verifying the visible QR content).
+Requires Python ≥ 3.11 (Pillow 13 needs it). `opencv-python` is needed only for `qr read` (verifying the visible QR content).
 
 ## Quick start
 
@@ -59,7 +59,13 @@ stego detect -i suspicious.png --password s3cr3t  # auto-detect format
 stego batch --carrier image --glob "carriers/*.png" --outdir out/ --secret "same for all"
 ```
 
-`--password` may be given before *or* after the subcommand. `--secret-file` reads raw bytes from disk (preferred for binary payloads); `--secret` takes UTF-8 text.
+`--password` may be given before *or* after the subcommand. Prefer `--password-env VAR` (read the password from an environment variable) or `--password-prompt` (hidden prompt) — a plain `--password value` is visible in shell history and the process list. `--secret-file` reads raw bytes from disk (preferred for binary payloads); `--secret` takes UTF-8 text.
+
+Security notes:
+
+- Supplying a password for a payload that was stored **unencrypted** is an error (previously it was silently ignored), and ancient unframed payloads are now rejected instead of passed through raw.
+- Oversized carriers are refused on decode (over 100M pixels, or PDFs over 100 MB) to stop decompression-bomb memory exhaustion from untrusted files.
+- `git encode` never runs the target repo's hooks or fsmonitor program, so encoding inside an untrusted clone is safe from hook execution.
 
 ## Python API
 
