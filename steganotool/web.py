@@ -15,7 +15,7 @@ from pathlib import Path
 from flask import Flask, Response, request, send_file
 from werkzeug.exceptions import HTTPException
 
-from . import image_stego
+from . import audio_stego, capacity as capacity_mod, image_stego, pdf_stego, qr_stego, text_stego
 
 WARNING = (
     "Files, secrets and passwords are processed on this server and deleted "
@@ -86,6 +86,19 @@ def _save_upload(storage):
     path = str(Path(td.name) / f"carrier{suffix}")
     storage.save(path)
     return td, path
+
+
+def _save_into(td_name, storage):
+    path = str(Path(td_name) / f"carrier{_ext_of(storage)}")
+    storage.save(path)
+    return path
+
+
+def _carrier(td_name):
+    storage = request.files.get("carrier")
+    if not storage or not storage.filename:
+        raise ValueError("carrier file required")
+    return storage, _save_into(td_name, storage)
 
 
 def _ext_of(storage):
@@ -188,6 +201,182 @@ def create_app(max_upload_mb=None):
            lambda: image_post("decode"), "image_decode")
     _route("/image/capacity", lambda: image_form("capacity"),
            lambda: image_post("capacity"), "image_capacity")
+
+    # ------------------------------------------- shared form machinery --
+    dec_fields = [f"Carrier: {FILE.format(name='carrier', req=' required')}",
+                  f"Password: {PASSWORD}"]
+    cap_fields = [f"Carrier: {FILE.format(name='carrier', req=' required')}"]
+
+    def _run(title, path, fields, op):
+        td = tempfile.TemporaryDirectory()
+        try:
+            return op(td.name)
+        except HTTPException:
+            raise
+        except Exception as e:
+            return _page(title, _form(path, fields), error=_clean(e))
+        finally:
+            td.cleanup()
+
+    def _reg(path, title, fields, op, endpoint):
+        _route(path, lambda: _page(title, _form(path, fields)),
+               lambda: _run(title, path, fields, op), endpoint)
+
+    def _cap_page(info):
+        return _page("Capacity",
+                     f"<pre>capacity: {html.escape(_clean(json.dumps(info, indent=2)))}</pre>")
+
+    # ------------------------------------------------------------- audio --
+    def audio_encode(td):
+        storage, path = _carrier(td)
+        out = str(Path(td) / f"stego{_ext_of(storage)}")
+        audio_stego.encode(path, out, _secret(), _password())
+        return _send_bytes(Path(out).read_bytes(), f"stego{_ext_of(storage)}")
+
+    def audio_decode(td):
+        _, path = _carrier(td)
+        return _secret_response(audio_stego.decode(path, _password()))
+
+    _reg("/audio/encode", "Audio encode", enc_fields, audio_encode, "audio_encode")
+    _reg("/audio/decode", "Audio decode", dec_fields, audio_decode, "audio_decode")
+    _reg("/audio/capacity", "Audio capacity", cap_fields,
+         lambda td: _cap_page(audio_stego.capacity(_carrier(td)[1])),
+         "audio_capacity")
+
+    # --------------------------------------------------------------- pdf --
+    pdf_methods = SELECT.format(name="method", opts="".join(
+        f'<option value="{m}">{m}</option>'
+        for m in ("metadata", "invisible", "whitespace")))
+    pdf_enc = [f"Carrier (optional): {FILE.format(name='carrier', req='')}",
+               f"Secret text: {TEXT.format(name='secret', ph='secret')}",
+               f"Secret file: {FILE.format(name='secret_file', req='')}",
+               f"Password: {PASSWORD}", f"Method: {pdf_methods}"]
+    pdf_dec_methods = SELECT.format(name="method", opts="".join(
+        f'<option value="{m}">{m}</option>'
+        for m in ("auto", "metadata", "invisible", "whitespace")))
+    pdf_dec = [f"Carrier: {FILE.format(name='carrier', req=' required')}",
+               f"Password: {PASSWORD}", f"Method: {pdf_dec_methods}"]
+
+    def pdf_encode(td):
+        storage = request.files.get("carrier")
+        src = (_save_into(td, storage)
+               if storage and storage.filename else None)
+        out = str(Path(td) / "stego.pdf")
+        method = request.form.get("method", "metadata")
+        pdf_stego.encode(src, out, _secret(), _password(), method=method)
+        return _send_bytes(Path(out).read_bytes(), "stego.pdf")
+
+    def pdf_decode(td):
+        _, path = _carrier(td)
+        method = request.form.get("method", "auto")
+        return _secret_response(
+            pdf_stego.decode(path, _password(), method=method))
+
+    _reg("/pdf/encode", "PDF encode", pdf_enc, pdf_encode, "pdf_encode")
+    _reg("/pdf/decode", "PDF decode", pdf_dec, pdf_decode, "pdf_decode")
+
+    # ---------------------------------------------------------------- qr --
+    ec = SELECT.format(name="ec_level", opts="".join(
+        f'<option value="{m}"{" selected" if m == "H" else ""}>{m}</option>'
+        for m in ("L", "M", "Q", "H")))
+    qr_gen = [f"Visible text: {TEXT.format(name='cover_text', ph='visible QR content')}",
+              f"Secret text: {TEXT.format(name='secret', ph='hidden secret (optional)')}",
+              f"Secret file: {FILE.format(name='secret_file', req='')}",
+              f"Password: {PASSWORD}", f"Error correction: {ec}"]
+
+    def qr_generate(td):
+        try:
+            secret = _secret()
+        except ValueError:
+            secret = None
+        out = str(Path(td) / "stego.png")
+        qr_stego.generate(request.form.get("cover_text", ""), out,
+                          secret=secret, password=_password(),
+                          ec_level=request.form.get("ec_level", "H"))
+        return _send_bytes(Path(out).read_bytes(), "stego.png")
+
+    def qr_decode(td):
+        _, path = _carrier(td)
+        return _secret_response(qr_stego.decode_secret(path, _password()))
+
+    def qr_read(td):
+        _, path = _carrier(td)
+        try:
+            text = qr_stego.decode_visible(path)
+        except ImportError:
+            return _page("QR read", "<p>unavailable on this deployment "
+                         "(install the <code>cv</code> extra for OpenCV)</p>")
+        return _page("QR read", f"<pre>{html.escape(text)}</pre>")
+
+    _reg("/qr/generate", "QR generate", qr_gen, qr_generate, "qr_generate")
+    _reg("/qr/decode", "QR decode", dec_fields, qr_decode, "qr_decode")
+    _reg("/qr/read", "QR read", cap_fields, qr_read, "qr_read")
+    _reg("/qr/capacity", "QR capacity", cap_fields,
+         lambda td: _cap_page(qr_stego.capacity(_carrier(td)[1])),
+         "qr_capacity")
+
+    # -------------------------------------------------------------- text --
+    modes = SELECT.format(name="mode", opts="".join(
+        f'<option value="{m}">{m}</option>' for m in ("append", "interleave")))
+    text_enc = [f"Cover text: {AREA.format(name='cover', ph='cover text')}",
+                f"Cover file: {FILE.format(name='carrier', req='')}",
+                f"Secret text: {TEXT.format(name='secret', ph='secret')}",
+                f"Secret file: {FILE.format(name='secret_file', req='')}",
+                f"Password: {PASSWORD}", f"Mode: {modes}"]
+    text_dec = [f"Stego text: {AREA.format(name='stego_text', ph='paste stego text')}",
+                f"Or file: {FILE.format(name='carrier', req='')}",
+                f"Password: {PASSWORD}"]
+
+    def _text_input(field):
+        storage = request.files.get("carrier")
+        if storage and storage.filename:
+            return storage.read().decode("utf-8")
+        return request.form.get(field, "")
+
+    def text_encode(_td):
+        cover = _text_input("cover")
+        if not cover:
+            raise ValueError("cover text required")
+        out = text_stego.encode(cover, _secret(), _password(),
+                                mode=request.form.get("mode", "append"))
+        return _send_bytes(out.encode(), "stego.txt")
+
+    def text_decode(_td):
+        stego = _text_input("stego_text")
+        if not stego:
+            raise ValueError("stego text required")
+        return _secret_response(text_stego.decode(stego, _password()))
+
+    _reg("/text/encode", "Text encode", text_enc, text_encode, "text_encode")
+    _reg("/text/decode", "Text decode", text_dec, text_decode, "text_decode")
+
+    # --------------------------------------------------- capacity/detect --
+    cap_helper = [f"Carrier file (optional): {FILE.format(name='carrier', req='')}",
+                  f"Cover text: {AREA.format(name='cover_text', ph='cover text (optional)')}",
+                  f"Payload bytes: {TEXT.format(name='payload_bytes', ph='optional')}"]
+
+    def capacity_helper(td):
+        storage = request.files.get("carrier")
+        cover_text = request.form.get("cover_text", "") or None
+        if storage and storage.filename:
+            report = capacity_mod.report(path=_save_into(td, storage))
+        elif cover_text:
+            report = capacity_mod.report(cover_text=cover_text)
+        else:
+            raise ValueError("provide a carrier file or cover text")
+        body = f"<pre>{html.escape(_clean(json.dumps(report, indent=2)))}</pre>"
+        raw = request.form.get("payload_bytes", "")
+        if raw:
+            body += f"<p>recommendation: {html.escape(capacity_mod.recommend(int(raw)))}</p>"
+        return _page("Capacity", body)
+
+    def detect(td):
+        from .cli import try_autodetect
+        _, path = _carrier(td)
+        return _secret_response(try_autodetect(path, _password()))
+
+    _reg("/capacity", "Capacity", cap_helper, capacity_helper, "capacity")
+    _reg("/detect", "Detect", dec_fields, detect, "detect")
 
     return app
 
