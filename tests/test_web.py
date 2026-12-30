@@ -187,6 +187,34 @@ def test_web_command_parser_defaults():
     assert args.port == 5050
 
 
+def test_security_headers_present(client):
+    r = client.get("/")
+    assert r.headers.get("X-Content-Type-Options") == "nosniff"
+    assert r.headers.get("X-Frame-Options") == "DENY"
+    assert "default-src 'self'" in r.headers.get("Content-Security-Policy", "")
+    assert r.headers.get("Referrer-Policy") == "no-referrer"
+    assert "no-store" in r.headers.get("Cache-Control", "")
+
+
+def test_encode_download_no_store(client, tmp_path):
+    cover = make_png(tmp_path / "c.png")
+    with open(cover, "rb") as f:
+        up = upload(client, "/image/encode", data=f.read(), secret="hi")
+    assert "no-store" in up.headers.get("Cache-Control", "")
+
+
+def test_qr_cover_text_length_capped(client):
+    gen = client.post("/qr/generate", data={
+        "cover_text": "x" * 5000, "secret": "s"},
+        headers={"X-Stego-Api": "1"}, content_type="multipart/form-data")
+    assert gen.status_code == 400 and "too long" in gen.get_json()["error"]
+
+
+def test_carrier_input_has_accept(client):
+    r = client.get("/?fmt=image&mode=encode&partial=1")
+    assert b"accept=" in r.data and b".png" in r.data
+
+
 def test_partial_workspace(client):
     r = client.get("/?fmt=image&mode=decode&partial=1")
     assert r.status_code == 200

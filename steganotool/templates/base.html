@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ title }}</title>
+<title>{{ title }} · steganotool</title>
+<meta name="description" content="Hide and recover secrets in images, audio, PDFs, QR codes and text.">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
@@ -11,20 +12,34 @@
 <a class="skip-link" href="#workspace">Skip to workspace</a>
 <header class="site-header">
   <div class="brand">
-    <span class="brand-mark" aria-hidden="true">&#9670;</span>
+    <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l8 9-8 9-8-9z"/><path d="M12 12L4 12M12 12l8 0M12 12v9"/></svg></span>
     <div>
       <p class="brand-name">steganotool</p>
-      <p class="tagline">Hide and recover secrets in files, locally in your browser session.</p>
+      <p class="tagline">Hide and recover secrets inside everyday files</p>
     </div>
+  </div>
+  <div class="header-badges" aria-hidden="true">
+    <span class="badge">AES-256-GCM</span>
+    <span class="badge">Nothing stored</span>
+    <span class="badge">CLI compatible</span>
   </div>
 </header>
 <div class="layout">
   <nav class="sidebar" aria-label="Operations">
     {% for fmt in formats %}
     <div class="nav-group">
-      <p class="nav-group-title"><span aria-hidden="true">{{ fmt.icon }}</span> {{ fmt.label }}</p>
+      <p class="nav-group-title">
+        {% if fmt.id == "image" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l6-6 4 4 3-3 5 5"/></svg>
+        {% elif fmt.id == "audio" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>
+        {% elif fmt.id == "pdf" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>
+        {% elif fmt.id == "qr" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM21 14v.01M14 21v.01M18 18h3v3h-3z" stroke-linecap="round"/></svg>
+        {% elif fmt.id == "text" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 6h14M12 6v13M9 19h6"/></svg>
+        {% else %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></svg>
+        {% endif %}
+        <span>{{ fmt.label }}</span>
+      </p>
       {% for mode in fmt.modes %}
-      <a href="/?fmt={{ fmt.id }}&mode={{ mode[0] }}" data-nav data-fmt="{{ fmt.id }}" data-mode="{{ mode[0] }}"{% if fmt.id == current_fmt and mode[0] == current_mode %} class="active"{% endif %}>{{ mode[1] }}</a>
+      <a href="/?fmt={{ fmt.id }}&mode={{ mode[0] }}" data-nav data-fmt="{{ fmt.id }}" data-mode="{{ mode[0] }}"{% if fmt.id == current_fmt and mode[0] == current_mode %} class="active" aria-current="page"{% endif %}>{{ mode[1] }}</a>
       {% endfor %}
     </div>
     {% endfor %}
@@ -33,6 +48,7 @@
     <div class="alert alert-warning" role="alert">{{ warning }}</div>
     <main id="workspace">{{ workspace|safe }}</main>
     <section id="result" class="result-panel" hidden aria-live="polite"><h2 id="result-title"></h2><div id="result-body"></div><div id="result-actions"></div></section>
+    <footer class="site-footer">Temporary files are deleted after every request. For secrets that must never leave your machine, run the CLI locally.</footer>
   </div>
 </div>
 <template id="error-template"><div class="alert alert-error" role="alert"></div></template>

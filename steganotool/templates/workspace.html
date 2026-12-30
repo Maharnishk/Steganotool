@@ -1,7 +1,41 @@
-<h2>{{ op.title }}</h2>
-<p>{{ op.description }}</p>
-{% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
-<form id="op-form" class="stego-form" method="post" action="{{ op.action }}" enctype="multipart/form-data">
-{{ fields_html|safe }}
-<button type="submit" id="submit-btn" class="btn-primary">{{ op.submit }}</button>
-</form>
+<div class="ws-head">
+  <p class="eyebrow">{{ fmt }} · {{ mode }}</p>
+  <h2>{{ op.title }}</h2>
+  <p class="ws-desc">{{ op.description }}</p>
+  {% if modes|length > 1 %}
+  <nav class="segmented" aria-label="Modes for {{ fmt }}">
+    {% for m in modes %}
+    <a href="/?fmt={{ fmt }}&mode={{ m[0] }}" data-nav data-fmt="{{ fmt }}" data-mode="{{ m[0] }}"{% if m[0] == mode %} class="active" aria-current="page"{% endif %}>{{ m[1] }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+</div>
+<div class="ws-grid">
+  <div class="ws-main">
+    {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+    <form id="op-form" class="stego-form" method="post" action="{{ op.action }}" enctype="multipart/form-data">
+    {{ fields_html|safe }}
+    <button type="submit" id="submit-btn" class="btn-primary">{{ op.submit }}</button>
+    </form>
+  </div>
+  <aside class="ws-aside">
+    <h3>How it works</h3>
+    <ol class="steps">
+      {% if mode in ["encode", "generate"] %}
+      <li><strong>Choose a carrier.</strong> Pick the file that will seem unchanged.</li>
+      <li><strong>Add your secret.</strong> Type it or upload it, and set a password to encrypt it.</li>
+      <li><strong>Download the result.</strong> Share the output file like any other file.</li>
+      {% elif mode == "capacity" %}
+      <li><strong>Choose a file or paste text.</strong> Nothing leaves the server after the check.</li>
+      <li><strong>Read the report.</strong> You will see how many bytes fit and what to use.</li>
+      {% else %}
+      <li><strong>Choose a stego file.</strong> It must have been produced by stego, here or in the CLI.</li>
+      <li><strong>Enter the password</strong> if the secret was encrypted.</li>
+      <li><strong>Read or download</strong> the recovered secret below.</li>
+      {% endif %}
+    </ol>
+    <h3>Same operation on the CLI</h3>
+    <code class="cli-hint">{{ cli_hint }}</code>
+    <p class="aside-note">Web and CLI outputs are interchangeable. Files are deleted as soon as the response is sent.</p>
+  </aside>
+</div>

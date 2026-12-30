@@ -293,7 +293,7 @@ async function loadPartial(href, push) {
     const html = await res.text();
     const doc = new DOMParser().parseFromString(html, "text/html");
     const fragWs = doc.querySelector("#workspace");
-    ws.innerHTML = fragWs ? fragWs.innerHTML : doc.body.innerHTML;
+    ws.replaceChildren(...(fragWs ? fragWs.childNodes : doc.body.childNodes));
     const heading = ws.querySelector("h2");
     if (heading && heading.textContent.trim()) document.title = heading.textContent.trim() + " · steganotool";
     if (push) history.pushState({}, "", href);

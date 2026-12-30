@@ -139,28 +139,39 @@ OPS_BY_KEY = {op.key: op for op in OPS}
 
 FORMATS = [
     {"id": "image", "label": "Images", "icon": "IMG",
-     "modes": [("encode", "Hide secret"), ("decode", "Reveal secret"), ("capacity", "Capacity")]},
+     "modes": [("encode", "Hide in image"), ("decode", "Extract from image"), ("capacity", "Check capacity")]},
     {"id": "audio", "label": "Audio", "icon": "AUD",
-     "modes": [("encode", "Hide secret"), ("decode", "Reveal secret"), ("capacity", "Capacity")]},
+     "modes": [("encode", "Hide in audio"), ("decode", "Extract from audio"), ("capacity", "Check capacity")]},
     {"id": "pdf", "label": "PDF", "icon": "PDF",
-     "modes": [("encode", "Hide secret"), ("decode", "Reveal secret")]},
+     "modes": [("encode", "Hide in PDF"), ("decode", "Extract from PDF")]},
     {"id": "qr", "label": "QR codes", "icon": "QR",
-     "modes": [("generate", "Create"), ("decode", "Reveal secret"), ("read", "Read visible"), ("capacity", "Capacity")]},
+     "modes": [("generate", "Create QR"), ("decode", "Extract secret"), ("read", "Read visible"), ("capacity", "Check capacity")]},
     {"id": "text", "label": "Text", "icon": "TXT",
-     "modes": [("encode", "Hide secret"), ("decode", "Reveal secret")]},
+     "modes": [("encode", "Hide in text"), ("decode", "Extract from text")]},
     {"id": "tools", "label": "Tools", "icon": "TOOL",
-     "modes": [("capacity", "Capacity report"), ("detect", "Detect")]},
+     "modes": [("capacity", "Capacity report"), ("detect", "Auto-detect")]},
 ]
 
+_ACCEPT = {
+    "image": ".png,.bmp,image/png,image/bmp",
+    "audio": ".wav,.flac,audio/wav,audio/flac",
+    "pdf": ".pdf,application/pdf",
+    "qr": ".png,.bmp,image/png,image/bmp",
+    "text": ".txt,text/plain",
+    "tools": "",
+}
 
-def _render_fields(fields):
+
+def _render_fields(fields, fmt=""):
     parts = []
     for f in fields:
         fid = f"f-{f.name}"
         req = " required" if f.required else ""
         label = f'<label for="{fid}">{html.escape(f.label)}</label>'
         if f.kind == "file":
-            control = f'<input type="file" id="{fid}" name="{f.name}"{req}>'
+            accept = _ACCEPT.get(fmt, "") if f.name == "carrier" else ""
+            accept_attr = f' accept="{accept}"' if accept else ""
+            control = f'<input type="file" id="{fid}" name="{f.name}"{req}{accept_attr}>'
         elif f.kind == "password":
             control = (f'<input type="password" id="{fid}" name="{f.name}" '
                        f'placeholder="{html.escape(f.placeholder)}" autocomplete="off">')
@@ -227,8 +238,10 @@ def _carrier(td_name):
 
 
 def _send_bytes(data, filename):
-    return send_file(_bytes_io(data), as_attachment=True,
+    resp = send_file(_bytes_io(data), as_attachment=True,
                      download_name=filename)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def _bytes_io(data):
@@ -269,10 +282,14 @@ def _page(title, body="", error="", fmt="tools", mode="detect"):
 
 
 def _workspace(op, error=""):
+    modes = next((f["modes"] for f in FORMATS if f["id"] == op.fmt), [])
+    cli_prefix = "" if op.fmt == "tools" else f"{op.fmt} "
     return render_template("workspace.html", op={
         "title": op.title, "description": op.description,
         "action": op.action, "submit": op.submit},
-        fields_html=_render_fields(op.fields), error=error)
+        fields_html=_render_fields(op.fields, op.fmt), error=error,
+        fmt=op.fmt, mode=op.mode, modes=modes,
+        cli_hint=f"stego {cli_prefix}{op.mode} …")
 
 
 def _op_page(op, error=""):
@@ -304,6 +321,27 @@ def _limit_mb(max_upload_mb):
 def create_app(max_upload_mb=None):
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = int(_limit_mb(max_upload_mb) * 1024 * 1024)
+
+    @app.after_request
+    def security_headers(resp):
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; "
+            "frame-src 'self' blob:; style-src 'self'; script-src 'self'; "
+            "connect-src 'self' blob:; form-action 'self'; base-uri 'self'; "
+            "frame-ancestors 'none'")
+        if request.is_secure:
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+        if resp.mimetype == "text/html":
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return "", 204
 
     @app.errorhandler(413)
     def too_large(_e):
@@ -402,8 +440,11 @@ def create_app(max_upload_mb=None):
             secret = _secret()
         except ValueError:
             secret = None
+        cover_text = request.form.get("cover_text", "")
+        if len(cover_text) > 2000:
+            raise ValueError("cover text too long (max 2000 characters)")
         out = str(Path(td) / "stego.png")
-        qr_stego.generate(request.form.get("cover_text", ""), out,
+        qr_stego.generate(cover_text, out,
                           secret=secret, password=_password(),
                           ec_level=request.form.get("ec_level", "H"))
         return _send_bytes(Path(out).read_bytes(), "stego.png")
