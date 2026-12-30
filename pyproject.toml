@@ -22,6 +22,10 @@ dependencies = [
 
 [project.optional-dependencies]
 cv = ["opencv-python>=4.8"]
+web = [
+    "flask>=3.0",
+    "gunicorn>=21; sys_platform != 'win32'",
+]
 
 [project.scripts]
 stego = "steganotool.cli:main"
