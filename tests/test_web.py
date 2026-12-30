@@ -158,6 +158,27 @@ def test_binary_secret_download_only(client, tmp_path):
     assert down.data == b"\x00\xffbinary"
 
 
+def test_empty_secret_file_falls_through_to_typed_secret(client, tmp_path):
+    cover = make_png(tmp_path / "c.png")
+    with open(cover, "rb") as f:
+        cover_bytes = f.read()
+    # empty secret_file + typed secret: typed secret must win, not b""
+    up = client.post("/image/encode", data={
+        "carrier": (io.BytesIO(cover_bytes), "c.png"),
+        "secret_file": (io.BytesIO(b""), "empty.bin"),
+        "secret": "typed-wins"}, content_type="multipart/form-data")
+    assert up.status_code == 200, up.data[:200]
+    assert up.headers["Content-Disposition"].startswith("attachment")
+    down = upload(client, "/image/decode", data=up.data, filename="stego.png")
+    assert b"typed-wins" in down.data
+    # empty secret_file alone: validation error, not a silent empty payload
+    bad = client.post("/image/encode", data={
+        "carrier": (io.BytesIO(cover_bytes), "c.png"),
+        "secret_file": (io.BytesIO(b""), "empty.bin")},
+        content_type="multipart/form-data")
+    assert bad.status_code == 200 and b"secret is required" in bad.data
+
+
 def test_web_command_parser_defaults():
     from steganotool.cli import build_parser
     args = build_parser().parse_args(["web"])

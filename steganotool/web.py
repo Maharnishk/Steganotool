@@ -72,7 +72,9 @@ def _password():
 def _secret():
     f = request.files.get("secret_file")
     if f and f.filename:
-        return f.read()
+        data = f.read()
+        if data:
+            return data
     text = request.form.get("secret", "")
     if text:
         return text.encode()
