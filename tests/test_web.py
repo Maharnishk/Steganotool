@@ -158,6 +158,14 @@ def test_binary_secret_download_only(client, tmp_path):
     assert down.data == b"\x00\xffbinary"
 
 
+def test_web_command_parser_defaults():
+    from steganotool.cli import build_parser
+    args = build_parser().parse_args(["web"])
+    assert args.command == "web" and args.host == "127.0.0.1" and args.port == 5000
+    args = build_parser().parse_args(["web", "--port", "5050"])
+    assert args.port == 5050
+
+
 def test_capacity_helper_and_detect(client, tmp_path):
     r = client.post("/capacity", data={"cover_text": "hello", "payload_bytes": "10"},
                     content_type="multipart/form-data")

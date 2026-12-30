@@ -23,6 +23,19 @@ pip install -e .
 
 Requires Python ≥ 3.11 (Pillow 13 needs it). `opencv-python` is needed only for `qr read` (verifying the visible QR content).
 
+## Web UI
+
+The same operations (except `git` and `batch`, which need a local repo/directory) are available as a website:
+
+```bash
+pip install -e '.[web]'
+stego web                       # http://127.0.0.1:5000  (--host/--port to change)
+# production (Linux):
+gunicorn steganotool.web:app
+```
+
+Uploads are processed in a temp directory that is deleted after each request; nothing is stored. The upload ceiling defaults to 25 MB — override with `STEGO_MAX_UPLOAD_MB`. **Privacy:** on a hosted instance the server sees uploaded files, secrets, and passwords — don't use a public deployment for secrets that must stay on your machine; use the CLI locally for those. Web and CLI files are interchangeable.
+
 ## Quick start
 
 ```bash

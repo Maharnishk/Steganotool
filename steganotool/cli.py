@@ -192,6 +192,10 @@ def build_parser() -> argparse.ArgumentParser:
     pb.add_argument("--secret", default=None)
     pb.add_argument("--secret-file", default=None)
     _pw(pb)
+
+    pwb = sub.add_parser("web", help="run the web UI (needs the 'web' extra)")
+    pwb.add_argument("--host", default="127.0.0.1")
+    pwb.add_argument("--port", type=int, default=5000)
     return p
 
 
@@ -213,6 +217,15 @@ def _resolve_password(args) -> str | None:
 
 def _dispatch(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
+    if args.command == "web":
+        try:
+            from .web import app
+        except ImportError as e:
+            raise SystemExit(
+                "the web UI needs Flask: install with  pip install '.[web]'"
+            ) from e
+        app.run(host=args.host, port=args.port)
+        return
     pwd = _resolve_password(args)
 
     if args.command == "image":
