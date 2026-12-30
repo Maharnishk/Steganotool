@@ -187,6 +187,59 @@ def test_web_command_parser_defaults():
     assert args.port == 5050
 
 
+def test_partial_workspace(client):
+    r = client.get("/?fmt=image&mode=decode&partial=1")
+    assert r.status_code == 200
+    assert b'action="/image/decode"' in r.data and b"stego-form" in r.data
+    assert b"<html" not in r.data.lower()
+
+
+def test_legacy_get_redirects_to_spa_workspace(client):
+    r = client.get("/image/encode")
+    assert r.status_code == 302 and "fmt=image" in r.headers["Location"]
+
+
+def test_static_assets_served(client):
+    assert client.get("/static/style.css").status_code == 200
+    assert client.get("/static/app.js").status_code == 200
+
+
+def test_api_decode_returns_json_and_no_store(client, tmp_path):
+    cover = make_png(tmp_path / "c.png")
+    with open(cover, "rb") as f:
+        up = upload(client, "/image/encode", data=f.read(), secret="api-hi")
+    down = client.post("/image/decode", data={
+        "carrier": (io.BytesIO(up.data), "stego.png")},
+        headers={"X-Stego-Api": "1"}, content_type="multipart/form-data")
+    assert down.status_code == 200
+    assert down.get_json() == {"text": "api-hi"}
+    assert "no-store" in down.headers.get("Cache-Control", "")
+
+
+def test_api_error_returns_json_400(client, tmp_path):
+    cover = make_png(tmp_path / "p.png")
+    with open(cover, "rb") as f:
+        r = client.post("/image/decode", data={
+            "carrier": (io.BytesIO(f.read()), "p.png")},
+            headers={"X-Stego-Api": "1"}, content_type="multipart/form-data")
+    assert r.status_code == 400 and r.get_json()["error"]
+    assert str(tmp_path).encode() not in r.data
+
+
+def test_form_decode_secret_no_store(client, tmp_path):
+    cover = make_png(tmp_path / "c.png")
+    with open(cover, "rb") as f:
+        up = upload(client, "/image/encode", data=f.read(), secret="hi")
+    down = upload(client, "/image/decode", data=up.data, filename="stego.png")
+    assert "no-store" in down.headers.get("Cache-Control", "")
+
+
+def test_payload_bytes_invalid_keeps_report(client):
+    r = client.post("/capacity", data={"cover_text": "hello", "payload_bytes": "abc"},
+                    content_type="multipart/form-data")
+    assert r.status_code == 200 and b"whole number" in r.data.lower()
+
+
 def test_capacity_helper_and_detect(client, tmp_path):
     r = client.post("/capacity", data={"cover_text": "hello", "payload_bytes": "10"},
                     content_type="multipart/form-data")

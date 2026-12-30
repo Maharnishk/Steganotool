@@ -1,0 +1,7 @@
+<h2>{{ op.title }}</h2>
+<p>{{ op.description }}</p>
+{% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+<form id="op-form" class="stego-form" method="post" action="{{ op.action }}" enctype="multipart/form-data">
+{{ fields_html|safe }}
+<button type="submit" id="submit-btn" class="btn-primary">{{ op.submit }}</button>
+</form>

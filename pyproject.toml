@@ -33,3 +33,6 @@ stego = "steganotool.cli:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["steganotool*"]
+
+[tool.setuptools.package-data]
+steganotool = ["templates/*.html", "static/*"]

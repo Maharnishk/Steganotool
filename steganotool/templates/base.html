@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#workspace">Skip to workspace</a>
+<header class="site-header">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">&#9670;</span>
+    <div>
+      <p class="brand-name">steganotool</p>
+      <p class="tagline">Hide and recover secrets in files, locally in your browser session.</p>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <nav class="sidebar" aria-label="Operations">
+    {% for fmt in formats %}
+    <div class="nav-group">
+      <p class="nav-group-title"><span aria-hidden="true">{{ fmt.icon }}</span> {{ fmt.label }}</p>
+      {% for mode in fmt.modes %}
+      <a href="/?fmt={{ fmt.id }}&mode={{ mode[0] }}" data-nav data-fmt="{{ fmt.id }}" data-mode="{{ mode[0] }}"{% if fmt.id == current_fmt and mode[0] == current_mode %} class="active"{% endif %}>{{ mode[1] }}</a>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </nav>
+  <div class="content">
+    <div class="alert alert-warning" role="alert">{{ warning }}</div>
+    <main id="workspace">{{ workspace|safe }}</main>
+    <section id="result" class="result-panel" hidden aria-live="polite"><h2 id="result-title"></h2><div id="result-body"></div><div id="result-actions"></div></section>
+  </div>
+</div>
+<template id="error-template"><div class="alert alert-error" role="alert"></div></template>
+</body>
+</html>
