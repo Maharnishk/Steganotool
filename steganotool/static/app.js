@@ -1,4 +1,28 @@
 function el(id) { return document.getElementById(id); }
+const THEME_KEY = "steganotool-theme";
+function currentTheme() { return document.documentElement.dataset.theme === "light" ? "light" : "dark"; }
+function applyTheme(theme, persist) {
+  theme = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  if (persist) { try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* storage unavailable */ } }
+  const b = el("theme-toggle");
+  if (!b) return;
+  const dark = theme === "dark";
+  b.setAttribute("aria-pressed", String(dark));
+  b.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+  const label = b.querySelector(".theme-toggle-label");
+  if (label) label.textContent = dark ? "Dark" : "Light";
+}
+function initTheme() {
+  applyTheme(currentTheme(), false);
+  const b = el("theme-toggle");
+  if (!b || b.dataset.wired) return;
+  b.dataset.wired = "1";
+  b.addEventListener("click", () => applyTheme(currentTheme() === "dark" ? "light" : "dark", true));
+  window.addEventListener("storage", (e) => {
+    if (e.key === THEME_KEY && (e.newValue === "light" || e.newValue === "dark")) applyTheme(e.newValue, false);
+  });
+}
 function workspaceEl() { return el("workspace"); }
 function reducedMotion() { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; }
 function formatSize(bytes) {
@@ -195,6 +219,7 @@ function previewForFile(input, preview) {
   }
 }
 function initForm() {
+  initTheme();
   const form = el("op-form");
   if (!form || form.dataset.wired) return;
   form.dataset.wired = "1";
