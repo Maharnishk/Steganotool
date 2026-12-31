@@ -30,7 +30,7 @@
 <div class="layout">
   <nav class="sidebar" aria-label="Operations">
     {% for fmt in formats %}
-    <div class="nav-group">
+    <div class="nav-group fmt-{{ fmt.id }}">
       <p class="nav-group-title">
         {% if fmt.id == "image" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l6-6 4 4 3-3 5 5"/></svg>
         {% elif fmt.id == "audio" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>
@@ -47,7 +47,7 @@
     </div>
     {% endfor %}
   </nav>
-  <div class="content">
+  <div class="content fmt-{{ current_fmt }}">
     <div class="alert alert-warning" role="alert">{{ warning }}</div>
     <main id="workspace">{{ workspace|safe }}</main>
     <section id="result" class="result-panel" hidden aria-live="polite"><h2 id="result-title"></h2><div id="result-body"></div><div id="result-actions"></div></section>
