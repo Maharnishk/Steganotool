@@ -11,10 +11,12 @@ deleted. Nothing is stored; secrets/passwords are never logged.
 
 import base64
 import html
+import io
 import json
 import os
 import re
 import tempfile
+import zipfile
 from dataclasses import dataclass, field as dc_field
 from pathlib import Path
 
@@ -245,8 +247,33 @@ def _send_bytes(data, filename):
 
 
 def _bytes_io(data):
-    import io
     return io.BytesIO(data)
+
+
+def _cli_zip_bytes():
+    package = Path(__file__).resolve().parent
+    root = package.parent
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(package.glob("*.py")):
+            z.write(path, f"steganotool-cli/steganotool/{path.name}")
+        for sub in ("templates", "static"):
+            for path in sorted((package / sub).glob("*")):
+                if path.is_file():
+                    z.write(path, f"steganotool-cli/steganotool/{sub}/{path.name}")
+        for name in ("pyproject.toml", "README.md", "requirements.txt"):
+            path = root / name
+            if path.is_file():
+                z.write(path, f"steganotool-cli/{name}")
+        z.writestr("steganotool-cli/INSTALL.txt",
+                   "Steganotool CLI\n\n"
+                   "1. Unzip this archive.\n"
+                   "2. pip install .\n"
+                   "3. Run: stego --help\n\n"
+                   "Without installing (dependencies installed): "
+                   "python -m steganotool <command>\n"
+                   "Python 3.11 or newer is required.\n")
+    return buf.getvalue()
 
 
 def _wants_api():
@@ -342,6 +369,10 @@ def create_app(max_upload_mb=None):
     @app.get("/favicon.ico")
     def favicon():
         return "", 204
+
+    @app.get("/download/cli")
+    def download_cli():
+        return _send_bytes(_cli_zip_bytes(), "steganotool-cli.zip")
 
     @app.errorhandler(413)
     def too_large(_e):

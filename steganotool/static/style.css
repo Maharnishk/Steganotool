@@ -99,15 +99,15 @@ a { color: var(--accent); }
 .brand-name { margin: 0; font-size: 1rem; font-weight: 650; line-height: 1.2; }
 .tagline { margin: .1rem 0 0; color: var(--muted); font-size: .8rem; }
 .header-actions { display: flex; align-items: center; gap: .5rem; flex: 0 0 auto; }
-.theme-toggle {
-  display: inline-flex; align-items: center; gap: .45rem; min-height: 40px;
+.theme-toggle, .cli-download {
+  display: inline-flex; align-items: center; gap: .45rem; min-height: 40px; text-decoration: none; color: var(--text);
   padding: .4rem .8rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--surface-2); color: var(--text);
   font: inherit; font-size: .85rem; font-weight: 650; cursor: pointer;
   transition: border-color .15s ease, background .15s ease;
 }
-.theme-toggle:hover { border-color: var(--accent); }
-.theme-toggle svg { width: 18px; height: 18px; color: var(--accent); flex: 0 0 auto; }
+.theme-toggle:hover, .cli-download:hover { border-color: var(--accent); }
+.theme-toggle svg, .cli-download svg { width: 18px; height: 18px; color: var(--accent); flex: 0 0 auto; }
 .theme-toggle .icon-sun { display: none; }
 :root[data-theme="light"] .theme-toggle .icon-sun { display: block; }
 :root[data-theme="light"] .theme-toggle .icon-moon { display: none; }
@@ -275,6 +275,7 @@ a { color: var(--accent); }
 .site-footer { color: var(--muted); font-size: .85rem; padding: 0 .2rem; }
 
 @media (max-width: 639px) {
+  .cli-download-label { display: none; }
   .site-header { padding: .7rem var(--space); }
   .content { padding: var(--space) var(--space) var(--space-lg); }
   #workspace, .result-panel { padding: var(--space); border-radius: var(--radius); }
@@ -366,7 +367,7 @@ body, .site-header, #workspace, .result-panel { transition: background-color .25
 
 @media print {
   body { background: #fff; color: #000; }
-  .sidebar, .site-header, .skip-link, #result-actions, .password-toggle, .theme-toggle, .ws-aside, .segmented { display: none !important; }
+  .sidebar, .site-header, .skip-link, #result-actions, .password-toggle, .theme-toggle, .cli-download, .ws-aside, .segmented { display: none !important; }
   #workspace, .result-panel, .alert { background: #fff; border-color: #999; color: #000; box-shadow: none; }
   .stego-form .btn-primary { display: none; }
 }
